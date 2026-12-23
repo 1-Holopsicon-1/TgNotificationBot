@@ -1,0 +1,5 @@
+.worktrees/
+.superpowers/
+/tgnotifbot
+*.db
+.env
