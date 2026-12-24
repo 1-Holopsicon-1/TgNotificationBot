@@ -53,6 +53,44 @@ set -a; . ./.env; set +a
 ./tgnotifbot
 ```
 
+## NixOS (flake)
+
+Репозиторий собирается flake'ом (пакет + NixOS-модуль):
+
+```nix
+# flake.nix сервера
+inputs.tgnotifbot = {
+  url = "github:1-Holopsicon-1/TgNotificationBot";
+  inputs.nixpkgs.follows = "nixpkgs";
+};
+# в modules:
+#   tgnotifbot.nixosModules.default
+```
+
+Модуль (`nix/module.nix`) поднимает сервис `tgnotifbot` (StateDirectory=tgnotifbot,
+БД в `/var/lib/tgnotifbot`) и опционально — netns-схему с AmneziaWG
+(`services.tgnotifbot.vpn.enable`), которая повторяет `deploy/vpn/`: бот живёт в
+private netns `tgawg`, default route у netns — напрямую (через veth на хост), а
+туннель AWG несёт только `vpn.tunnelCidrs` (по умолчанию — диапазоны Telegram +
+резолверы netns). Сайт расписания (rasp.dmami.ru) при любых сменах IP не может
+попасть в туннель — он всегда идёт напрямую (fail-closed только для Telegram).
+
+Секреты — через sops-nix:
+
+```nix
+services.tgnotifbot = {
+  enable = true;
+  tokenFile = config.sops.secrets."tgnotifbot/token".path;  # файл: BOT_TOKEN=<токен>
+  vpn = {
+    enable = true;
+    configFile = config.sops.secrets."tgnotifbot/awg-conf".path;  # awg.conf, format = "binary"
+  };
+};
+```
+
+Быстрая сборка пакета руками: `nix build`. Тесты выполняются в nix-сборке
+(`go test ./...`), плюс отдельный check shell-скриптов: `nix build .#checks.<system>.tgnotifbot-sanitize`.
+
 ## Переменные окружения
 
 | Переменная | Обязательна | По умолчанию | Назначение |

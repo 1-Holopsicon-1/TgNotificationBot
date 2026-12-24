@@ -8,6 +8,17 @@
 #   CONFIG_PATH (default /etc/tgnotifbot/awg.conf) — original client config
 #   with PrivateKey/Endpoint/AWG params. Its DNS line is replaced by the
 #   namespace resolv.conf; Table directives are dropped; secrets stay in /etc.
+#
+# Env:
+#   TUNNEL_ROUTES="cidr1 cidr2 ..." — replace AllowedIPs with this list, so
+#     the tunnel carries ONLY these routes (e.g. Telegram ranges + DNS and
+#     never the schedule site, which must always go direct). Default: empty,
+#     i.e. the original client AllowedIPs (full tunnel) with `::/0` stripped.
+#     Note: with TUNNEL_ROUTES set the namespace default route stays direct
+#     (via the veth), so any IP outside the listed ranges bypasses the tunnel.
+#
+# Testing the sanitize step without root or networking:
+#   TUNNEL_ROUTES="1.2.3.0/24" ./amnezia-netns-up.sh --sanitize-only CONF OUT
 set -eu
 
 NS=tgawg
@@ -20,6 +31,42 @@ SANITIZED_NAME=tgnotifbot.conf
 # awg-quick's config search dir differs between builds (classic /awg/,
 # newer /amneziawg/): install the sanitized copy into both, it will find one.
 CONF_DIRS="/etc/amnezia/amneziawg /etc/amnezia/awg"
+readonly NS VETH_HOST VETH_NS SUBNET HOST_IP NS_IP SANITIZED_NAME CONF_DIRS
+
+# Sanitized copy: drop DNS line (namespace resolv.conf handles DNS) and
+# drop any Table directive (this awg-quick build passes it raw to `awg
+# setconf`, which errors; inside the netns auto-routes are safe anyway —
+# they live in the namespace, the host table is never touched).
+# Also strip `::/0` from AllowedIPs: the namespace is deliberately IPv6-off,
+# and awg-quick aborts ("IPv6 is disabled on nexthop device") on v6 routes.
+# With TUNNEL_ROUTES set, AllowedIPs is replaced outright by that list
+# (first AllowedIPs line replaced, the rest dropped; appended if absent).
+sanitize_config() {
+  CONFIG_PATH=$1
+  OUT_PATH=$2
+  awk -v oroutes="$TUNNEL_ROUTES" '
+    tolower($1) == "dns" { next }
+    tolower($1) == "table" { next }
+    tolower($1) == "allowedips" {
+      if (oroutes != "") {
+        if (!done) { print "AllowedIPs = " oroutes; done = 1 }
+        next
+      }
+      gsub(/,?[ ]*::\/0/, "")
+    }
+    { print }
+    END { if (oroutes != "" && !done) print "AllowedIPs = " oroutes }
+  ' "$CONFIG_PATH" > "$OUT_PATH"
+}
+
+# --sanitize-only: produce the sanitized config and exit — no root, no netns,
+# used by test-sanitize.sh (and handy for eyeballing before a tunnel up).
+if [ "${1:-}" = "--sanitize-only" ]; then
+  shift
+  [ $# -eq 2 ] || { echo "usage: $0 --sanitize-only CONFIG_PATH OUT_PATH" >&2; exit 2; }
+  sanitize_config "$1" "$2"
+  exit 0
+fi
 
 [ "$(id -u)" = "0" ] || { echo "run as root" >&2; exit 1; }
 
@@ -29,18 +76,8 @@ command -v awg-quick >/dev/null || { echo "awg-quick not installed (amneziawg-to
 
 mkdir -p $CONF_DIRS
 
-# 1. Sanitized copy: drop DNS line (namespace resolv.conf handles DNS) and
-#    drop any Table directive (this awg-quick build passes it raw to `awg
-#    setconf`, which errors; inside the netns auto-routes are safe anyway —
-#    they live in the namespace, the host table is never touched).
-#    Also strip `::/0` from AllowedIPs: the namespace is deliberately IPv6-off,
-#    and awg-quick aborts ("IPv6 is disabled on nexthop device") on v6 routes.
-awk '
-  tolower($1) == "dns" { next }
-  tolower($1) == "table" { next }
-  tolower($1) == "allowedips" { gsub(/,?[ ]*::\/0/, ""); }
-  { print }
-' "$CONFIG_PATH" > "$SANITIZED_NAME.tmp"
+# 1. Sanitized copy.
+sanitize_config "$CONFIG_PATH" "$SANITIZED_NAME.tmp"
 chmod 600 "$SANITIZED_NAME.tmp"
 for d in $CONF_DIRS; do
   mkdir -p "$d"
@@ -60,7 +97,10 @@ ip netns exec "$NS" sysctl -qw net.ipv6.conf.all.disable_ipv6=1
 ip netns exec "$NS" sysctl -qw net.ipv6.conf.default.disable_ipv6=1
 ip netns exec "$NS" sysctl -qw net.ipv4.conf.all.rp_filter=0
 
-# 4. Veth pair (host <-> ns), host .1 / ns .2.
+# 4. Veth pair (host <-> ns), host .1 / ns .2. The in-ns default route stays
+#    direct (via the veth): with TUNNEL_ROUTES set, the tunnel only receives
+#    its explicit ranges and everything else (e.g. the schedule site) is
+#    structurally unable to enter the tunnel.
 if ! ip link show "$VETH_HOST" >/dev/null 2>&1; then
   ip link add "$VETH_HOST" type veth peer name "$VETH_NS"
   ip link set "$VETH_NS" netns "$NS"
@@ -96,4 +136,8 @@ if ip netns exec "$NS" ping -c1 -W3 1.1.1.1 >/dev/null 2>&1; then
   echo "netns $NS up, tunnel reachable."
 else
   echo "netns $NS up; ping check failed (ICMP may be blocked — check journal: ip netns exec $NS awg show)" >&2
+fi
+if [ -n "$TUNNEL_ROUTES" ]; then
+  echo "netns routes (tunnel should be narrow, default via $HOST_IP):"
+  ip -n "$NS" route show
 fi
