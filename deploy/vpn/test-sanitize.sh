@@ -68,16 +68,27 @@ AllowedIPs = 10.0.0.0/8
 Endpoint = 203.0.113.7:51820
 EOF
 
-TUNNEL_ROUTES="149.154.160.0/20 1.1.1.1/32" sh "$UP" --sanitize-only "$CONF_IN" "$OUT"
+TUNNEL_ROUTES="149.154.160.0/20,1.1.1.1/32" sh "$UP" --sanitize-only "$CONF_IN" "$OUT"
 
-assert_grep "AllowedIPs = 149.154.160.0/20 1.1.1.1/32" "override: AllowedIPs replaced"
+assert_grep "AllowedIPs = 149.154.160.0/20,1.1.1.1/32" "override: AllowedIPs replaced"
 assert_no "AllowedIPs = 0.0.0.0/0" "override: full-tunnel line dropped"
 assert_no "AllowedIPs = 10.0.0.0/8" "override: second AllowedIPs dropped"
 assert_no "DNS = 1.1.1.1" "override: DNS dropped"
 assert_grep "Endpoint = 203.0.113.7:51820" "override: Endpoint kept"
 assert_grep "PublicKey = BBBB =" "override: peer kept"
 
-# --- 3. TUNNEL_ROUTES appends when the config has no AllowedIPs ------------
+# --- 3. space-separated TUNNEL_ROUTES is normalized to commas --------------
+make_conf <<'EOF'
+[Peer]
+PublicKey = BBBB =
+AllowedIPs = 0.0.0.0/0
+EOF
+
+TUNNEL_ROUTES="149.154.160.0/20 1.1.1.1/32" sh "$UP" --sanitize-only "$CONF_IN" "$OUT"
+
+assert_grep "AllowedIPs = 149.154.160.0/20,1.1.1.1/32" "spaces: normalized to commas"
+
+# --- 4. TUNNEL_ROUTES appends when the config has no AllowedIPs ------------
 make_conf <<'EOF'
 [Interface]
 PrivateKey = AAAA =

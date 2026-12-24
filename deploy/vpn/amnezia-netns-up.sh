@@ -10,10 +10,13 @@
 #   namespace resolv.conf; Table directives are dropped; secrets stay in /etc.
 #
 # Env:
-#   TUNNEL_ROUTES="cidr1 cidr2 ..." — replace AllowedIPs with this list, so
+#   TUNNEL_ROUTES="cidr1,cidr2,..." — replace AllowedIPs with this list, so
 #     the tunnel carries ONLY these routes (e.g. Telegram ranges + DNS and
-#     never the schedule site, which must always go direct). Default: empty,
-#     i.e. the original client AllowedIPs (full tunnel) with `::/0` stripped.
+#     never the schedule site, which must always go direct). Comma-
+#     separated (the awg config format); space-separated values are
+#     normalized to commas for systemd Environment= convenience.
+#     Default: empty, i.e. the original client AllowedIPs (full tunnel)
+#     with `::/0` stripped.
 #     Note: with TUNNEL_ROUTES set the namespace default route stays direct
 #     (via the veth), so any IP outside the listed ranges bypasses the tunnel.
 #
@@ -41,10 +44,16 @@ readonly NS VETH_HOST VETH_NS SUBNET HOST_IP NS_IP SANITIZED_NAME CONF_DIRS
 # and awg-quick aborts ("IPv6 is disabled on nexthop device") on v6 routes.
 # With TUNNEL_ROUTES set, AllowedIPs is replaced outright by that list
 # (first AllowedIPs line replaced, the rest dropped; appended if absent).
+# The awg config parser wants COMMA-separated CIDRs; a space-separated
+# value (systemd Environment= style) is normalized to commas.
 sanitize_config() {
   CONFIG_PATH=$1
   OUT_PATH=$2
   awk -v oroutes="$TUNNEL_ROUTES" '
+    BEGIN {
+      gsub(/[[:space:]]+/, ",", oroutes);
+      gsub(/,+/, ",", oroutes);
+    }
     tolower($1) == "dns" { next }
     tolower($1) == "table" { next }
     tolower($1) == "allowedips" {
@@ -126,11 +135,22 @@ iptables -C FORWARD -o "$VETH_HOST" -m conntrack --ctstate RELATED,ESTABLISHED -
 mkdir -p "/etc/netns/$NS"
 printf 'nameserver 1.1.1.1\nnameserver 1.0.0.1\n' > "/etc/netns/$NS/resolv.conf"
 
-# 7. Tunnel inside the ns (idempotent). Load the kernel module first: on a
-#    freshly switched system it is not autoloaded for `ip link add type
-#    amneziawg`, which would silently send awg-quick to userspace.
-command -v modprobe >/dev/null 2>&1 && modprobe amneziawg 2>/dev/null || true
-ip netns exec "$NS" modprobe amneziawg 2>/dev/null || true
+# 7. Tunnel inside the ns (idempotent). Load the kernel module first: a
+#    freshly switched system keeps /lib/modules at the booted generation, so
+#    plain `modprobe` misses the just-deployed module; the NixOS merged
+#    kernel-modules tree of the current system has it (with modules.dep).
+#    On Debian-style installs plain modprobe works out of the box.
+load_awg_module() {
+  modprobe amneziawg 2>/dev/null && return 0
+  for d in /run/current-system/kernel-modules /run/booted-system/kernel-modules; do
+    if [ -f "$d/lib/modules/$(uname -r)/modules.dep" ]; then
+      modprobe -d "$d" amneziawg 2>/dev/null && return 0
+    fi
+  done
+  return 1
+}
+load_awg_module || echo "warning: amneziawg kernel module not loaded (userspace fallback applies)" >&2
+
 if ! ip -n "$NS" link show tgnotifbot >/dev/null 2>&1; then
   ip netns exec "$NS" awg-quick up tgnotifbot
 fi

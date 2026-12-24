@@ -20,6 +20,20 @@ let
   # Wrap the repo's bring-up/teardown scripts with the tools they need on
   # PATH. amneziawg-go is included as the userspace fallback awg-quick uses
   # if the kernel module is missing.
+  # --- AmneziaWG tooling -------------------------------------------------
+  # nixpkgs (на момент лока сервера) даёт kernel-модуль 3.0.20260731-02 —
+  # без AWG 3.1-параметров (RandomTrailers, DisableCookies...) на уровне
+  # netlink. Пинним kernel-модуль тега 3.1 (hash сверён с tarball тега).
+  awgKernelModule = config.boot.kernelPackages.amneziawg.overrideAttrs (old: {
+    version = "3.1.20261113-02";
+    src = pkgs.fetchFromGitHub {
+      owner = "amnezia-vpn";
+      repo = "amneziawg-linux-kernel-module";
+      rev = "v3.1.20261113-02";
+      hash = "sha256-kchxG+8mbXAMxBKo3TZikHuUhJhpNwq5bpPsVKlwsF8=";
+    };
+  });
+
   # amneziawg-tools в nixpkgs — релиз v3.1.20260812: его парсер конфига ещё
   # не знает AWG 3.1-параметры (RandomTrailers, DisableCookies...), хотя
   # kernel-модуль этого тега их поддерживает. Пинним коммит master, который
@@ -157,9 +171,7 @@ in
     boot = mkIf vpnCfg.enable {
       # out-of-tree kernel module (linuxPackages.amneziawg): `ip link ... type
       # amneziawg` внутри netns; autoload через boot-time modprobe.
-      extraModulePackages = [
-        config.boot.kernelPackages.amneziawg
-      ];
+      extraModulePackages = [ awgKernelModule ];
       kernelModules = [ "amneziawg" ];
       kernel.sysctl."net.ipv4.ip_forward" = 1;
     };
@@ -201,7 +213,11 @@ in
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
 
-      environment.TUNNEL_ROUTES = concatStringsSep " " vpnCfg.tunnelCidrs;
+      environment = {
+        # Формат wg — через запятую (парсер awg не понимает пробелы между
+        # CIDR'ами); up-скрипт заодно нормализует пробелы на запятые.
+        TUNNEL_ROUTES = concatStringsSep "," vpnCfg.tunnelCidrs;
+      };
 
       serviceConfig = {
         Type = "oneshot";
