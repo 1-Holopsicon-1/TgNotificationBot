@@ -191,9 +191,8 @@ func (a *tgAPI) AnswerCallback(id, text string) error {
 	return nil
 }
 
-// Updates starts long polling in a goroutine and returns a channel of
-// normalized updates. Transient getUpdates errors are logged and retried; the
-// channel closes only when ctx is canceled.
+// DeleteMessage deletes a previously sent bot message (deleteMessage).
+// Bots may delete their own messages in groups without admin rights.
 func (a *tgAPI) DeleteMessage(chatID int64, messageID int) error {
 	del := tgbotapi.NewDeleteMessage(chatID, messageID)
 	if _, err := a.bot.Request(del); err != nil {
@@ -202,6 +201,9 @@ func (a *tgAPI) DeleteMessage(chatID int64, messageID int) error {
 	return nil
 }
 
+// Updates starts long polling in a goroutine and returns a channel of
+// normalized updates. Transient getUpdates errors are logged and retried; the
+// channel closes only when ctx is canceled.
 func (a *tgAPI) Updates(ctx context.Context, timeout int) (<-chan Update, error) {
 	ch := make(chan Update)
 	go func() {
