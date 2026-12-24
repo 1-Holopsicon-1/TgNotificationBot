@@ -30,7 +30,7 @@ let
       owner = "amnezia-vpn";
       repo = "amneziawg-tools";
       rev = "ee0f0a9aa34ff0a0da4b3433b9512781cfe02843";
-      hash = lib.fakeHash;
+      hash = "sha256-6GEb41ERhR0Hg3RbSyIHdXPSKaxugoFCmFS5S0UiZso=";
     };
   });
 
@@ -43,6 +43,7 @@ let
     iproute2
     iptables
     iputils
+    kmod
     procps
   ];
   wrapScript =

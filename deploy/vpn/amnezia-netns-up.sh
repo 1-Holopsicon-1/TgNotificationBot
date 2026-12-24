@@ -126,7 +126,11 @@ iptables -C FORWARD -o "$VETH_HOST" -m conntrack --ctstate RELATED,ESTABLISHED -
 mkdir -p "/etc/netns/$NS"
 printf 'nameserver 1.1.1.1\nnameserver 1.0.0.1\n' > "/etc/netns/$NS/resolv.conf"
 
-# 7. Tunnel inside the ns (idempotent).
+# 7. Tunnel inside the ns (idempotent). Load the kernel module first: on a
+#    freshly switched system it is not autoloaded for `ip link add type
+#    amneziawg`, which would silently send awg-quick to userspace.
+command -v modprobe >/dev/null 2>&1 && modprobe amneziawg 2>/dev/null || true
+ip netns exec "$NS" modprobe amneziawg 2>/dev/null || true
 if ! ip -n "$NS" link show tgnotifbot >/dev/null 2>&1; then
   ip netns exec "$NS" awg-quick up tgnotifbot
 fi
