@@ -1,0 +1,15 @@
+[Unit]
+Description=TgNotifBot — AmneziaWG network namespace (tgawg)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/bin/sh -c 'command -v awg-quick >/dev/null || { echo "amneziawg-tools not installed (awg-quick missing)"; exit 1; }'
+ExecStart=/usr/local/lib/tgnotifbot/amnezia-netns-up.sh
+ExecStop=/usr/local/lib/tgnotifbot/amnezia-netns-down.sh
+TimeoutStartSec=60
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,20 @@
+[Unit]
+Description=TgNotifBot — Telegram notifications for dmami schedule
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tgnotifbot
+Group=tgnotifbot
+WorkingDirectory=/var/lib/tgnotifbot
+StateDirectory=tgnotifbot
+Environment=NOTIF_DB=/var/lib/tgnotifbot/tgnotifbot.db
+Environment=NOTIF_LOG_LEVEL=info
+EnvironmentFile=-/etc/tgnotifbot.env
+ExecStart=/usr/local/bin/tgnotifbot
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

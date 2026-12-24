@@ -1,0 +1,24 @@
+[Unit]
+Description=TgNotifBot — Telegram notifications for dmami schedule (AWG netns)
+After=network-online.target amnezia-netns.service
+Wants=network-online.target
+Requires=amnezia-netns.service
+
+[Service]
+Type=simple
+User=tgnotifbot
+Group=tgnotifbot
+WorkingDirectory=/var/lib/tgnotifbot
+StateDirectory=tgnotifbot
+Environment=NOTIF_DB=/var/lib/tgnotifbot/tgnotifbot.db
+Environment=NOTIF_LOG_LEVEL=info
+EnvironmentFile=-/etc/tgnotifbot.env
+ExecStart=/usr/local/bin/tgnotifbot
+# Isolation: whole process inside the AWG netns (default route = tunnel only,
+# fail-closed: if the tunnel is down, traffic stops instead of leaking).
+NetworkNamespacePath=/run/netns/tgawg
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

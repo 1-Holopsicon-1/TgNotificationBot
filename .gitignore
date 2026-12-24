@@ -3,3 +3,9 @@
 /tgnotifbot
 *.db
 .env
+awg.conf
+*.conf.local
+*.db-wal
+*.db-shm
+.idea/
+docs/
