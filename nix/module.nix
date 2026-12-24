@@ -20,9 +20,23 @@ let
   # Wrap the repo's bring-up/teardown scripts with the tools they need on
   # PATH. amneziawg-go is included as the userspace fallback awg-quick uses
   # if the kernel module is missing.
+  # amneziawg-tools в nixpkgs — релиз v3.1.20260812: его парсер конфига ещё
+  # не знает AWG 3.1-параметры (RandomTrailers, DisableCookies...), хотя
+  # kernel-модуль этого тега их поддерживает. Пинним коммит master, который
+  # их добавляет ("feat: add awg 3.1 params").
+  amneziawgTools = pkgs.amneziawg-tools.overrideAttrs (old: {
+    version = "3.1.20260812-unstable-20260812";
+    src = pkgs.fetchFromGitHub {
+      owner = "amnezia-vpn";
+      repo = "amneziawg-tools";
+      rev = "ee0f0a9aa34ff0a0da4b3433b9512781cfe02843";
+      hash = "sha256-9vE/PLACEHOLDERHASHAAAAAAAABBBBBBBBBBBBBBBCCCCC=";
+    };
+  });
+
   netnsTools = with pkgs; [
     amneziawg-go
-    amneziawg-tools
+    amneziawgTools
     coreutils
     gawk
     gnugrep
