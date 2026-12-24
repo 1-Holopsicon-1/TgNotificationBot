@@ -24,7 +24,7 @@
 
               src = self;
               env.CGO_ENABLED = "0";
-              vendorHash = "sha256-4SjR5iWt3QvKfP5f8XnD6ZVv7yYkL8ZbA/HQ+9W0m1U=";
+              vendorHash = "sha256-z/u6Y2GSEFOQFdcW8gMJq3KRn4Tdw2w8TVwY2YVv3Og=";
 
               # modernc.org/sqlite — pure-Go, CGO не нужен;
               # тесты гоняются в nix-сборке (hermetic, vendored-модули в окружении).
