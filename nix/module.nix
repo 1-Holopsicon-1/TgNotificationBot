@@ -26,6 +26,8 @@ let
   # netlink. Пинним kernel-модуль тега 3.1 (hash сверён с tarball тега).
   awgKernelModule = config.boot.kernelPackages.amneziawg.overrideAttrs (old: {
     version = "3.1.20261113-02";
+    # Патчи nixpkgs для 3.0-модуля уже включены в апстрим 3.1 — применять нельзя.
+    patches = [ ];
     src = pkgs.fetchFromGitHub {
       owner = "amnezia-vpn";
       repo = "amneziawg-linux-kernel-module";
