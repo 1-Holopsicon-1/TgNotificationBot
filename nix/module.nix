@@ -30,7 +30,7 @@ let
       owner = "amnezia-vpn";
       repo = "amneziawg-tools";
       rev = "ee0f0a9aa34ff0a0da4b3433b9512781cfe02843";
-      hash = "sha256-9vE/PLACEHOLDERHASHAAAAAAAABBBBBBBBBBBBBBBCCCCC=";
+      hash = lib.fakeHash;
     };
   });
 
