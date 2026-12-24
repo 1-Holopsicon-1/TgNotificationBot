@@ -172,9 +172,12 @@ in
 
     boot = mkIf vpnCfg.enable {
       # out-of-tree kernel module (linuxPackages.amneziawg): `ip link ... type
-      # amneziawg` внутри netns; autoload через boot-time modprobe.
+      # amneziawg` внутри netns. Само загрузку беру на себя: boot.kernelModules
+      # в boot-путь (systemd-modules-load) — но НЕ на switch (там работает
+      # старое /lib/modules); загрузка модуля происходит в tgnotifbot-netns
+      # up-скрипте (plain modprobe, фолбэк `modprobe -d` на дерево
+      # текущей системы).
       extraModulePackages = [ awgKernelModule ];
-      kernelModules = [ "amneziawg" ];
       kernel.sysctl."net.ipv4.ip_forward" = 1;
     };
 
