@@ -33,6 +33,10 @@ type API interface {
 	// messages).
 	SendMessage(chatID, threadID int64, text string, kb *InlineKB) error
 	AnswerCallback(id, text string) error
+	// DeleteMessage removes a bot message (used to take down confirmation
+	// menus after a press). Bots can delete their own group messages
+	// without admin rights.
+	DeleteMessage(chatID int64, messageID int) error
 	Updates(ctx context.Context, timeout int) (<-chan Update, error)
 	// SetMyCommands registers slash-command hints for languageCode. An empty
 	// languageCode registers the default list (language_code is omitted);
@@ -190,6 +194,14 @@ func (a *tgAPI) AnswerCallback(id, text string) error {
 // Updates starts long polling in a goroutine and returns a channel of
 // normalized updates. Transient getUpdates errors are logged and retried; the
 // channel closes only when ctx is canceled.
+func (a *tgAPI) DeleteMessage(chatID int64, messageID int) error {
+	del := tgbotapi.NewDeleteMessage(chatID, messageID)
+	if _, err := a.bot.Request(del); err != nil {
+		return fmt.Errorf("telegram: delete message %d in %d: %w", messageID, chatID, err)
+	}
+	return nil
+}
+
 func (a *tgAPI) Updates(ctx context.Context, timeout int) (<-chan Update, error) {
 	ch := make(chan Update)
 	go func() {

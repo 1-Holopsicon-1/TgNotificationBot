@@ -29,18 +29,17 @@ const (
 	btnSessionYes  = "Да — только сессия"
 	btnSessionNo   = "Нет, как настроено"
 
-	msgNeedGroup         = "Сначала введи группу через /start"
-	msgGroupPrompt       = "Введите код группы (например 241-337)"
-	msgGroupNotFound     = "Группа не найдена, проверь код (например 241-337)"
-	msgGroupTopicPrompt  = "напишите /start внутри той ветки (темы), куда слать уведомления"
-	msgGroupFixedSetting = "в группах настройки фиксированные: за 10 мин до каждого события (пара или экзамен)"
-	msgScheduleError     = "⚠ Не удалось получить расписание, попробуй позже"
-	msgWeekEmpty         = "На этой неделе пар нет 🌴"
-	msgAlarmActive       = "Сейчас идёт будильник, попробуй после него"
-	msgAckDone           = "Готово"
-	msgUnknown           = "Не понял команду. Список команд: /help"
-	msgNoDiff            = "Изменений с последнего опроса не зафиксировано 🤷"
-	helpText             = `ℹ️ Доступные команды:
+	msgNeedGroup        = "Сначала введи группу через /start"
+	msgGroupPrompt      = "Введите код группы (например 241-337)"
+	msgGroupNotFound    = "Группа не найдена, проверь код (например 241-337)"
+	msgGroupTopicPrompt = "напишите /start внутри той ветки (темы), куда слать уведомления"
+	msgScheduleError    = "⚠ Не удалось получить расписание, попробуй позже"
+	msgWeekEmpty        = "На этой неделе пар нет 🌴"
+	msgAlarmActive      = "Сейчас идёт будильник, попробуй после него"
+	msgAckDone          = "Готово"
+	msgUnknown          = "Не понял команду. Список команд: /help"
+	msgNoDiff           = "Изменений с последнего опроса не зафиксировано 🤷"
+	helpText            = `ℹ️ Доступные команды:
 /start — указать группу
 /settings — настройки уведомлений
 /today — пары сегодня
@@ -255,8 +254,9 @@ func (b *Bot) saveGroup(chatID int64, code string) error {
 }
 
 // saveGroupUser upserts a group chat bound to a forum topic with the fixed
-// group settings (spec §12: offset 10, mode all, diff on). Repeated /start in
-// another topic rewrites the topic without questions; CreatedAt is preserved.
+// group settings (spec §12: offset 10, diff on; a new row defaults to mode
+// all, a re-bind keeps the chosen mode). Repeated /start in another topic
+// rewrites the topic without questions; CreatedAt is preserved.
 func (b *Bot) saveGroupUser(chatID, threadID int64, code string) error {
 	usr, ok, err := b.st.UserByChatID(chatID)
 	if err != nil {
@@ -266,6 +266,7 @@ func (b *Bot) saveGroupUser(chatID, threadID int64, code string) error {
 		usr = store.User{
 			ChatID:    chatID,
 			RepeatSec: 60,
+			Mode:      "all",
 			CreatedAt: b.now(),
 		}
 	}
@@ -274,7 +275,6 @@ func (b *Bot) saveGroupUser(chatID, threadID int64, code string) error {
 	usr.GroupCode = code
 	usr.OffsetMin = 10
 	usr.RepeatSec = 60
-	usr.Mode = "all"
 	usr.DiffEnabled = true
 	return b.st.UpsertUser(usr)
 }

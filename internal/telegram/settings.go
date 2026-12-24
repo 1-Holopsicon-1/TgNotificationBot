@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -14,15 +15,14 @@ import (
 
 func (b *Bot) handleSettings(u Update) error {
 	if alarm.IsGroupChat(u.ChatID) {
-		code := ""
 		usr, ok, err := b.st.UserByChatID(u.ChatID)
 		if err != nil {
 			return err
 		}
-		if ok {
-			code = usr.GroupCode
+		if !ok || usr.GroupCode == "" {
+			return b.replyOrigin(u, msgNeedGroup, nil)
 		}
-		return b.replyOrigin(u, msgGroupFixedSetting+groupLine(code), nil)
+		return b.replyOrigin(u, settingsText(usr)+"\n\nВ группах меняется только режим", groupModeKB())
 	}
 	usr, ok, err := b.st.UserByChatID(u.ChatID)
 	if err != nil {
@@ -116,11 +116,47 @@ func settingsKB(u store.User) *InlineKB {
 	return &kb
 }
 
+func groupModeKB() *InlineKB {
+	return &InlineKB{{
+		{Text: "Все пары", Data: "set:mode:all"},
+		{Text: "Только сессия", Data: "set:mode:session"},
+	}}
+}
+
 func (b *Bot) handleSetCallback(u Update) error {
 	if alarm.IsGroupChat(u.ChatID) {
-		// Group settings are fixed (spec §12); stale settings callbacks from
-		// a group are acknowledged silently without changing state.
-		return b.a.AnswerCallback(u.CallbackID, "")
+		// In groups only the alarm mode is changeable (spec §12). Anything
+		// else (stale offset/repeat/diff/first callbacks) is acknowledged
+		// silently without changing state or touching the menu.
+		data := u.CallbackData
+		if data != "set:mode:all" && data != "set:mode:session" {
+			return b.a.AnswerCallback(u.CallbackID, "")
+		}
+		usr, ok, err := b.st.UserByChatID(u.ChatID)
+		if err != nil {
+			return err
+		}
+		if !ok || usr.GroupCode == "" {
+			return b.a.AnswerCallback(u.CallbackID, "")
+		}
+		chosen := strings.TrimPrefix(data, "set:mode:")
+		if usr.Mode != chosen {
+			usr.Mode = chosen
+			if err := b.st.UpsertUser(usr); err != nil {
+				return err
+			}
+			if err := b.eng.Cancel(usr.ChatID); err != nil {
+				return err
+			}
+		}
+		if err := b.a.AnswerCallback(u.CallbackID, "Режим: "+modeLabel(usr.Mode)); err != nil {
+			return err
+		}
+		// The menu message delete is the press acknowledgment; no re-send.
+		if err := b.a.DeleteMessage(u.ChatID, u.MsgID); err != nil {
+			slog.Warn("telegram: delete settings menu failed", "chat", u.ChatID, "err", err)
+		}
+		return nil
 	}
 	usr, ok, err := b.st.UserByChatID(u.ChatID)
 	if err != nil {

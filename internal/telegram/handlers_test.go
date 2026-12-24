@@ -39,6 +39,11 @@ type callbackAnswer struct {
 	text string
 }
 
+type deletedMessage struct {
+	chatID    int64
+	messageID int
+}
+
 type commandRegistration struct {
 	languageCode string
 	commands     []BotCommand
@@ -48,6 +53,8 @@ type fakeAPI struct {
 	mu              sync.Mutex
 	msgs            []sentMessage
 	answers         []callbackAnswer
+	deletes         []deletedMessage
+	deleteErr       error
 	registrations   []commandRegistration
 	commandsErr     error
 	setCommandsCall int
@@ -124,6 +131,28 @@ func (f *fakeAPI) AnswerCallback(id, text string) error {
 	defer f.mu.Unlock()
 	f.answers = append(f.answers, callbackAnswer{id: id, text: text})
 	return nil
+}
+
+func (f *fakeAPI) DeleteMessage(chatID int64, messageID int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deletes = append(f.deletes, deletedMessage{chatID: chatID, messageID: messageID})
+	return f.deleteErr
+}
+
+func (f *fakeAPI) deletedMessages() []deletedMessage {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]deletedMessage(nil), f.deletes...)
+}
+
+func (f *fakeAPI) lastDeleted(t *testing.T) deletedMessage {
+	t.Helper()
+	ds := f.deletedMessages()
+	if len(ds) == 0 {
+		t.Fatal("no messages deleted")
+	}
+	return ds[len(ds)-1]
 }
 
 func (f *fakeAPI) Updates(ctx context.Context, timeout int) (<-chan Update, error) {
@@ -1364,52 +1393,279 @@ func TestGroupBindInvalidCodeKeepsDialogAndPreviousError(t *testing.T) {
 	}
 }
 
-func TestSettingsInGroupIsFixedTextWithoutMenu(t *testing.T) {
+func TestGroupSettingsModeMenu(t *testing.T) {
 	env := newHandlerEnv(t, testTime(2027, 1, 11, 10, 0))
 	const group = int64(-100200)
 	gu := env.groupUser(7)
 	gu.RepeatSec = 60
 	env.seedUser(t, gu)
 
-	env.sendTextThread(t, group, 7, "/settings")
+	env.sendTextThread(t, group, 9, "/settings")
 
 	msg := env.api.lastMessage(t)
-	if msg.chatID != group || msg.threadID != 7 {
-		t.Errorf("settings destination = (chat=%d, thread=%d), want (%d, 7)", msg.chatID, msg.threadID, group)
+	if msg.chatID != group || msg.threadID != 9 {
+		t.Errorf("settings destination = (chat=%d, thread=%d), want (%d, 9)", msg.chatID, msg.threadID, group)
 	}
-	if msg.kb != nil {
-		t.Errorf("group settings kb = %+v, want nil (no menu)", msg.kb)
+	wantText := settingsText(gu) + "\n\nВ группах меняется только режим"
+	if msg.text != wantText {
+		t.Errorf("group settings text = %q, want %q", msg.text, wantText)
 	}
-	if want := "в группах настройки фиксированные: за 10 мин до каждого события (пара или экзамен)\n📎 Группа: 241-337"; msg.text != want {
-		t.Errorf("group settings text = %q, want %q", msg.text, want)
+	for _, want := range []string{"⚙️ Настройки", "все пары", "В группах меняется только режим", "📎 Группа: 241-337"} {
+		if !strings.Contains(msg.text, want) {
+			t.Errorf("group settings text = %q, want substring %q", msg.text, want)
+		}
 	}
-	if lines := strings.Split(msg.text, "\n"); lines[len(lines)-1] != "📎 Группа: 241-337" {
-		t.Errorf("group settings last line = %q, want group line", lines[len(lines)-1])
+	if strings.Contains(msg.text, "только 1-я пара") {
+		t.Errorf("group settings text = %q, must not contain first-pair mode", msg.text)
 	}
-
-	// Stale repeat callbacks from a group are acknowledged silently; repeat
-	// stays fixed at 60 s.
-	env.sendCallbackThread(t, group, 1001, 7, "cb-grp-repeat", "set:repeat:120")
-	if u := env.user(t, group); u.RepeatSec != 60 {
-		t.Errorf("RepeatSec after group set:repeat:120 = %d, want 60 unchanged", u.RepeatSec)
+	if msg.kb == nil {
+		t.Fatal("group settings kb = nil, want mode menu")
 	}
-	if ans := env.api.lastAnswer(t); ans.id != "cb-grp-repeat" || ans.text != "" {
-		t.Errorf("group repeat answer = %+v, want id cb-grp-repeat and empty text", ans)
+	wantKB := InlineKB{{
+		{Text: "Все пары", Data: "set:mode:all"},
+		{Text: "Только сессия", Data: "set:mode:session"},
+	}}
+	if len(*msg.kb) != len(wantKB) {
+		t.Fatalf("group settings kb rows = %d, want %d; have %+v", len(*msg.kb), len(wantKB), *msg.kb)
+	}
+	for i := range wantKB {
+		if len((*msg.kb)[i]) != len(wantKB[i]) {
+			t.Fatalf("group settings kb row %d = %+v, want %+v", i, (*msg.kb)[i], wantKB[i])
+		}
+		for j := range wantKB[i] {
+			if (*msg.kb)[i][j] != wantKB[i][j] {
+				t.Errorf("group settings kb[%d][%d] = %+v, want %+v", i, j, (*msg.kb)[i][j], wantKB[i][j])
+			}
+		}
 	}
 }
 
-func TestSettingsInUnboundGroupOmitsGroupLine(t *testing.T) {
+func TestGroupSettingsUnboundNeedGroup(t *testing.T) {
 	env := newHandlerEnv(t, testTime(2027, 1, 11, 10, 0))
 	const group = int64(-100200)
 
 	env.sendTextThread(t, group, 7, "/settings")
-
 	msg := env.api.lastMessage(t)
-	if want := "в группах настройки фиксированные: за 10 мин до каждого события (пара или экзамен)"; msg.text != want {
-		t.Errorf("unbound group settings text = %q, want %q", msg.text, want)
+	if msg.chatID != group || msg.threadID != 7 {
+		t.Errorf("settings destination = (chat=%d, thread=%d), want (%d, 7)", msg.chatID, msg.threadID, group)
 	}
-	if strings.Contains(msg.text, "📎 Группа:") {
-		t.Errorf("unbound group settings text = %q, must not contain group line", msg.text)
+	if msg.text != msgNeedGroup {
+		t.Errorf("unbound group settings text = %q, want %q", msg.text, msgNeedGroup)
+	}
+	if msg.kb != nil {
+		t.Errorf("unbound group settings kb = %+v, want nil", msg.kb)
+	}
+
+	// A row without a bound group code also gets the need-group reply.
+	env.seedUser(t, store.User{ChatID: group, ThreadID: 7, Mode: "all", OffsetMin: 10})
+	env.sendTextThread(t, group, 7, "/settings")
+	msg = env.api.lastMessage(t)
+	if msg.text != msgNeedGroup || msg.kb != nil {
+		t.Errorf("empty-group-code settings = (%q, kb=%+v), want (%q, nil)", msg.text, msg.kb, msgNeedGroup)
+	}
+}
+
+func (e *handlerEnv) sendCallbackMsgID(t *testing.T, chatID, fromChatID int64, msgID int, id, data string) error {
+	t.Helper()
+	return e.bot.Handle(context.Background(), Update{
+		ChatID:       chatID,
+		FromChatID:   fromChatID,
+		MsgID:        msgID,
+		CallbackID:   id,
+		CallbackData: data,
+		FirstName:    "Test",
+		UserName:     "test",
+	})
+}
+
+func TestGroupModeChangeSession(t *testing.T) {
+	env := newHandlerEnv(t, testTime(2027, 1, 11, 10, 0))
+	const group = int64(-100200)
+	env.seedUser(t, env.groupUser(7))
+	if err := env.st.SaveAlarm(store.Alarm{
+		ChatID:     group,
+		NextFireAt: env.clk.now,
+		Deadline:   env.clk.now.Add(time.Hour),
+		AckToken:   "a-grp",
+	}); err != nil {
+		t.Fatalf("SaveAlarm: %v", err)
+	}
+	beforeMsgs := len(env.api.messages())
+
+	if err := env.sendCallbackMsgID(t, group, 1001, 77, "cb-mode-session", "set:mode:session"); err != nil {
+		t.Fatalf("Handle(callback=set:mode:session) error = %v", err)
+	}
+	if u := env.user(t, group); u.Mode != "session" {
+		t.Errorf("Mode = %q, want session", u.Mode)
+	}
+	// Changing settings cancels any active alarm cycle for the chat.
+	if _, ok, err := env.st.AlarmByChat(group); err != nil || ok {
+		t.Errorf("alarm after mode change = (ok=%v, err=%v), want cancelled", ok, err)
+	}
+	if ans := env.api.lastAnswer(t); ans.id != "cb-mode-session" || ans.text != "Режим: только сессия" {
+		t.Errorf("answer = %+v, want id cb-mode-session and session label", ans)
+	}
+	if del := env.api.lastDeleted(t); del.chatID != group || del.messageID != 77 {
+		t.Errorf("deleted message = %+v, want chat %d msg 77", del, group)
+	}
+	if after := len(env.api.messages()); after != beforeMsgs {
+		t.Errorf("messages after group mode change = %d, want %d (no menu re-send)", after, beforeMsgs)
+	}
+}
+
+func TestGroupModeSameNoSideEffects(t *testing.T) {
+	env := newHandlerEnv(t, testTime(2027, 1, 11, 10, 0))
+	const group = int64(-100200)
+	gu := env.groupUser(7)
+	env.seedUser(t, gu)
+	if err := env.st.SaveAlarm(store.Alarm{
+		ChatID:     group,
+		NextFireAt: env.clk.now,
+		Deadline:   env.clk.now.Add(time.Hour),
+		AckToken:   "a-grp-keep",
+	}); err != nil {
+		t.Fatalf("SaveAlarm: %v", err)
+	}
+
+	env.sendCallbackThread(t, group, 1001, 7, "cb-mode-all", "set:mode:all")
+	u := env.user(t, group)
+	if u.Mode != "all" || u.ThreadID != 7 || u.GroupCode != "241-337" || u.OffsetMin != 10 || !u.CreatedAt.Equal(gu.CreatedAt) {
+		t.Errorf("user after same-mode press = %+v, want untouched settings of %+v", u, gu)
+	}
+	a, ok, err := env.st.AlarmByChat(group)
+	if err != nil {
+		t.Fatalf("AlarmByChat: %v", err)
+	}
+	if !ok || a.AckToken != "a-grp-keep" {
+		t.Errorf("alarm after same-mode press = (ok=%v, %+v), want kept", ok, a)
+	}
+	if ans := env.api.lastAnswer(t); ans.id != "cb-mode-all" || ans.text != "Режим: все пары" {
+		t.Errorf("answer = %+v, want id cb-mode-all and all-pairs label", ans)
+	}
+	if del := env.api.lastDeleted(t); del.chatID != group || del.messageID != 1 {
+		t.Errorf("deleted message = %+v, want chat %d msg 1", del, group)
+	}
+}
+
+func TestGroupModeFirstRejected(t *testing.T) {
+	env := newHandlerEnv(t, testTime(2027, 1, 11, 10, 0))
+	const group = int64(-100200)
+	env.seedUser(t, env.groupUser(7))
+
+	env.sendCallbackThread(t, group, 1001, 7, "cb-mode-first", "set:mode:first")
+	if u := env.user(t, group); u.Mode != "all" {
+		t.Errorf("Mode = %q, want all unchanged", u.Mode)
+	}
+	if ans := env.api.lastAnswer(t); ans.id != "cb-mode-first" || ans.text != "" {
+		t.Errorf("answer = %+v, want cb-mode-first and empty text", ans)
+	}
+	if n := len(env.api.deletedMessages()); n != 0 {
+		t.Errorf("deletes = %d, want 0", n)
+	}
+}
+
+func TestGroupLegacySetIgnored(t *testing.T) {
+	env := newHandlerEnv(t, testTime(2027, 1, 11, 10, 0))
+	const group = int64(-100200)
+	gu := env.groupUser(7)
+	gu.RepeatSec = 60
+	env.seedUser(t, gu)
+
+	env.sendCallbackThread(t, group, 1001, 7, "cb-grp-offset", "set:offset:5")
+	u := env.user(t, group)
+	if u.OffsetMin != 10 || u.RepeatSec != 60 || u.Mode != "all" || !u.CreatedAt.Equal(gu.CreatedAt) {
+		t.Errorf("user after group set:offset:5 = %+v, want untouched settings of %+v", u, gu)
+	}
+	if ans := env.api.lastAnswer(t); ans.id != "cb-grp-offset" || ans.text != "" {
+		t.Errorf("answer = %+v, want cb-grp-offset and empty text", ans)
+	}
+	if n := len(env.api.deletedMessages()); n != 0 {
+		t.Errorf("deletes = %d, want 0", n)
+	}
+	if n := len(env.api.messages()); n != 0 {
+		t.Errorf("messages = %d, want 0", n)
+	}
+}
+
+func TestGroupModeDeleteFailureKeepsState(t *testing.T) {
+	env := newHandlerEnv(t, testTime(2027, 1, 11, 10, 0))
+	const group = int64(-100200)
+	env.seedUser(t, env.groupUser(7))
+	env.api.deleteErr = errors.New("delete failed")
+
+	if err := env.sendCallbackMsgID(t, group, 1001, 77, "cb-mode-fail", "set:mode:session"); err != nil {
+		t.Fatalf("Handle(callback=set:mode:session) error = %v, want nil", err)
+	}
+	if u := env.user(t, group); u.Mode != "session" {
+		t.Errorf("Mode = %q, want session saved", u.Mode)
+	}
+	if ans := env.api.lastAnswer(t); ans.id != "cb-mode-fail" || ans.text != "Режим: только сессия" {
+		t.Errorf("answer = %+v, want toast despite delete failure", ans)
+	}
+	if len(env.api.deletedMessages()) != 1 {
+		t.Errorf("delete attempts = %d, want 1", len(env.api.deletedMessages()))
+	}
+	if n := len(env.api.messages()); n != 0 {
+		t.Errorf("messages = %d, want 0 (no re-send)", n)
+	}
+}
+
+func TestGroupRebindPreservesMode(t *testing.T) {
+	now := testTime(2027, 1, 11, 10, 0)
+	env := newHandlerEnv(t, now)
+	const group = int64(-100200)
+	created := testTime(2026, 9, 1, 12, 30)
+	env.seedUser(t, store.User{
+		ChatID:      group,
+		ThreadID:    55,
+		GroupCode:   "241-337",
+		OffsetMin:   60,
+		RepeatSec:   120,
+		Mode:        "session",
+		DiffEnabled: false,
+		CreatedAt:   created,
+	})
+
+	env.sendTextThread(t, group, 66, "/start")
+	env.sendTextThread(t, group, 66, "241-337")
+
+	u := env.user(t, group)
+	if u.ThreadID != 66 {
+		t.Errorf("ThreadID = %d, want 66", u.ThreadID)
+	}
+	if u.Mode != "session" {
+		t.Errorf("Mode = %q, want session preserved", u.Mode)
+	}
+	if u.OffsetMin != 10 || u.RepeatSec != 60 || !u.DiffEnabled {
+		t.Errorf("fixed settings = (offset=%d, repeat=%d, diff=%v), want (10, 60, true)", u.OffsetMin, u.RepeatSec, u.DiffEnabled)
+	}
+	if !u.CreatedAt.Equal(created) {
+		t.Errorf("CreatedAt = %v, want %v", u.CreatedAt, created)
+	}
+
+	// A fresh group bind defaults to mode all.
+	const fresh = int64(-100300)
+	env.sendTextThread(t, fresh, 5, "/start")
+	env.sendTextThread(t, fresh, 5, "241-337")
+	if fu := env.user(t, fresh); fu.Mode != "all" {
+		t.Errorf("fresh group Mode = %q, want all", fu.Mode)
+	}
+}
+
+func TestPrivateModeChangeDoesNotDelete(t *testing.T) {
+	env := newHandlerEnv(t, testTime(2027, 1, 11, 10, 0))
+	env.seedUser(t, env.defaultUser())
+
+	env.sendCallback(t, 1001, 1001, "cb-priv-mode", "set:mode:session")
+	if u := env.user(t, 1001); u.Mode != "session" {
+		t.Errorf("Mode = %q, want session", u.Mode)
+	}
+	if n := len(env.api.deletedMessages()); n != 0 {
+		t.Errorf("deletes in private chat = %d, want 0", n)
+	}
+	msg := env.api.lastMessage(t)
+	if msg.kb == nil || !strings.Contains(msg.text, "только сессия") {
+		t.Errorf("resent private menu = %+v, want menu with session mode", msg)
 	}
 }
 
