@@ -30,6 +30,11 @@
               # тесты гоняются в nix-сборке (hermetic, vendored-модули в окружении).
               doCheck = true;
 
+              # go build из cmd/bot даёт bin/bot, а юниты ждут tgnotifbot.
+              postInstall = ''
+                mv $out/bin/bot $out/bin/tgnotifbot
+              '';
+
               meta = {
                 description = "TgNotifBot — Telegram notifications for dmami schedule";
                 mainProgram = "tgnotifbot";
